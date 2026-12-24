@@ -1,0 +1,173 @@
+# Krikbuzz Live
+
+A full-stack, mobile-first **simulated** cricket match centre for the Full Stack Developer build challenge. It includes one always-running T5 exhibition match (`demo`) between India and Australia, independent alternating five-over innings, persisted events, real-time WebSockets, prediction scoring, fan chat and grounded AI. It is an original interface and does not use a real score feed.
+
+## 1. Run on Windows (PowerShell)
+
+Install Node.js 24 LTS or a later supported version. SQLite is built into Node, so you do not need to install a separate database.
+
+```powershell
+cd krikbuzz-live
+npm ci
+Copy-Item .env.example .env
+npm run build
+npm start
+```
+
+Open **http://localhost:3000** in Chrome. You can browse without signing in; create a fan account to predict and post chat. The simulator creates a delivery every 2.5 seconds even if no one is connected, and it loops indefinitely. The first run seeds 12 demo deliveries. Each delivery receives a globally increasing sequence number, including wides and no-balls. All persistent data are saved in `data/krikbuzz.sqlite` by default. A fresh database creates its own secure JWT key if no explicit secret is configured.
+
+`npm run dev` watches backend source; run `npm run build` again after changing frontend source. Stop the server with Ctrl+C. Never commit the `.env` file.
+
+## 2. Enable genuine LLM features
+
+The application runs without any paid provider, but the UI explicitly says **DATA MODE**. In that mode, commentary uses validated cricket templates, Q&A uses local intent matching with exact stored statistics, and chat uses a local profanity filter. This is a **fallback**, not a substitute for the challenge's LLM requirement.
+
+Obtain your own Gemini API key and set these privately in `.env`:
+
+```dotenv
+GEMINI_API_KEY=your_key_here
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Alternatively configure a provider with an OpenAI-compatible chat completions endpoint:
+
+```dotenv
+AI_API_KEY=your_key_here
+AI_BASE_URL=https://api.groq.com/openai/v1
+AI_MODEL=llama-3.1-8b-instant
+```
+
+Restart the server. The match information endpoint reports `aiEnabled: true` when a key is configured. Provider availability depends on your key, model access, quota and network. Any provider failure falls back to a verified commentary line; Q&A falls back to local intent matching. Configured moderation fails closed with 503 if the LLM is unavailable. Never share the key with users or commit it to Git.
+
+The app does not ask the LLM to generate numerical statistics: it selects one of three proven-safe ball descriptions and chooses a fixed intent for questions. The server computes the exact number from the current persisted innings; an unsupported question is refused. The model never has access to auth tokens, passwords or a database write tool. Chat messages are treated as untrusted input and are not rendered as HTML.
+
+**Live provider testing remains to be done with your own key.** An automated mock test checks the provider-response validation, invalid choices, moderation and summary ordering.
+
+## 3. Admin setup
+
+Public signup always assigns `fan`, ignoring any requested role. To create the initial administrator, privately configure `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` in your environment **before** starting the app. An existing fan with the same email is not promoted. Restart, sign in, and use the admin-only simulation control. Ordinary fans receive HTTP 403 from that endpoint.
+
+## 4. Required API contract
+
+All response bodies are JSON. Authentication returns a signed JWT; supply it as `Authorization: Bearer <token>`. Over and innings numbers are **one-based**; sequence numbers start at 1 and never reset, even on a new innings.
+
+| Method | Endpoint | Body / result |
+|---|---|---|
+| GET | /api/health | `{"status":"ok"}` |
+| POST | /api/auth/signup | `{email,password,name}` → `{token,user}` (201) |
+| POST | /api/auth/login | `{email,password}` → `{token,user}` |
+| GET | /api/auth/me | Authenticated user |
+| GET | /api/matches | `{matches:[...]}` |
+| GET | /api/matches/demo/balls?since=0 | `{balls:[...]}` in ascending sequence |
+| WS | /ws?matchId=demo&since=0 | Each ball: JSON `{type:"ball",seq,...}`; replay then `ready` and live messages |
+| POST | /api/matches/demo/predictions | Auth: `{innings,over,bucket}` → prediction |
+| GET | /api/matches/demo/predictions | Auth: personal predictions |
+| GET | /api/matches/demo/leaderboard | `{leaderboard:[...]}` |
+| POST | /api/matches/demo/chat | Auth: `{text}` → message (201), abuse (422), rate limit (429) |
+| GET | /api/matches/demo/chat | `{messages:[...]}` |
+| POST | /api/matches/demo/ask | `{question}` → `{answer,asOfSeq,grounded,aiEnabled}` |
+| GET | /api/matches/demo/summaries | Three stored highlights per recent completed innings |
+| POST | /api/matches/demo/simulate | Admin only; advances the match by one ball |
+
+Prediction locks: the server exposes `score.predictionTarget` with the presently eligible next over. Predictions for already started or completed overs fail with 409. One prediction per fan per over is enforced by the SQL UNIQUE constraint. Correct bucket = 10, adjacent = 3, other = 0. A partial over or unplayed over ended by an all-out innings is void. No real-money betting.
+
+WS messages may also carry `type: "chat"`, `"leaderboard"`, `"commentary"` or `"summary"`; clients should branch on the type. A ready message marks the end of ordered replay. Public subscribers read scores, chat and rankings; authoring endpoints require authentication.
+
+Example PowerShell check (no Postman needed):
+
+```powershell
+Invoke-RestMethod http://localhost:3000/api/health
+Invoke-RestMethod http://localhost:3000/api/matches
+Invoke-RestMethod "http://localhost:3000/api/matches/demo/balls?since=0"
+Invoke-RestMethod -Uri http://localhost:3000/api/matches/demo/ask -Method Post -ContentType "application/json" -Body '{"question":"Who is the top scorer?"}'
+```
+
+## 5. Architecture / walkthrough
+
+```text
+React UI (mobile, cached scorecard)
+      |   HTTPS REST + native WebSocket
+      v
+Node / Express server + ws hub
+  |             |               |
+  |             |               +--> Async constrained AI (Gemini / compatible)
+  |             +--> Auth / prediction / chat / Q&A routes
+  |
+  +--> Simulator (2.5s) --> SQLite transaction --> WebSocket broadcast
+                                |
+                           users, balls, state,
+                           predictions, chat, summaries
+```
+
+### How does reconnect replay work?
+
+Every ball is committed together with updated score and any completed-over scoring in a SQLite transaction, before sending it to clients. The browser keeps its latest contiguous sequence number and reconnects with `since=<lastSeq>`. The server queries every row with `seq > since` ordered ascending, sends that replay and adds the socket to the live subscribers synchronously on the single Node event loop. No simulator tick can run between replay and registration. The browser ignores duplicate sequence numbers and reconnects if it detects a gap. Slow clients over a 1 MB outbound buffer are disconnected so they can replay later. Heartbeats remove stale connections.
+
+### How do we stop AI from inventing stats?
+
+The simulator is the only authority for events. Each ball has trusted fields and an accurate score snapshot. AI commentary selects from validated descriptions of those facts. Q&A uses LLM classification into a strict set of statistic intents; the server queries saved data and formats numbers itself. Unsupported questions are refused rather than answered from a general-purpose model. Each answer has an `asOfSeq` cursor. LLM work is asynchronously queued after the ball is committed and broadcast, so its latency or outage cannot stop the feed.
+
+### How do predictions lock?
+
+The server calculates the next available over from authoritative match state, not the browser clock. It synchronously validates the requested innings and over and inserts under a database UNIQUE constraint. At the sixth legal ball, it scores predictions from *all* runs in that over, including extras, in the same transaction as ball persistence. It then broadcasts the refreshed leaderboard to fans.
+
+### What breaks at 100,000 fans?
+
+The single process runs into socket memory, file-descriptor and network-egress limits first; replay spikes and synchronous SQLite queries then consume event-loop time. A production design would shard hubs across instances with a load balancer, use Postgres for durable shared records, Redis pub/sub or Streams for inter-hub broadcast and a single leader/worker for sequenced simulation. Use backpressure, batched/paginated historical reads, cached score snapshots, Redis-backed atomic rate limiting, signed auth, monitoring and a separate bounded AI queue. Pub/sub alone is not a replay store; always recover from the sequenced durable log. Scaling across two actual instances is not implemented in this version.
+
+## 6. Automated tests
+
+```powershell
+npm test
+```
+
+The tests check legal-ball scoring, extras, innings rollover, bucket boundaries, duplicate/late predictions, points, all API endpoints, roles, rate limits, moderation, unsupported Q&A, persistence across restart and 50 concurrent WebSocket clients with replay. AI response handling is tested using a mocked provider, not a real key.
+
+Run a separate load test against an actual running deployment:
+
+```powershell
+npm run load-test -- http://localhost:3000 50 4
+# Replace the URL with your deployed HTTPS endpoint for the evaluator.
+```
+
+This opens 50 sockets, checks every live delivery with a 1-second arrival-spread limit, and reconnects one socket after missed deliveries. It prints creation-to-receipt latency as well, which depends on server and client clock synchronization.
+
+## 7. Deployment
+
+This is a long-running Node service, not a static frontend or a serverless-only function. Both the server and the built React client use the same origin; it accepts WebSocket upgrades at `/ws`. Deploy from a Git repository to a host supporting a long-running Node process, HTTPS/WSS, and persistent volumes. A Dockerfile and example Render blueprint are included.
+
+1. Create your own GitHub repository, add its remote and push the project.
+2. Create a web service from that repo using Node 24, build `npm ci && npm run build` and start `npm start`. Configure a persistent disk at `/var/data` and `DB_PATH=/var/data/krikbuzz.sqlite`.
+3. Set a long random `JWT_SECRET`, the chosen AI provider key, and optional admin variables in the hosting dashboard's secret/environment variables. Set `TRUST_PROXY=1` only when behind a trusted, single reverse proxy.
+4. Pick an always-on plan: a sleeping/free plan cannot guarantee one delivery every three seconds indefinitely. Inspect any charges before creating the service.
+5. Open the service's HTTPS URL, test `/api/health`, then run the 50-client load test against that URL. Verify real AI commentary, grounded Q&A, and moderation.
+
+The blueprint has not been deployed or validated against a live hosting account. Hosting is a remaining step.
+
+## 8. Bonus and known limitations
+
+- Installable PWA manifest and service worker cache the shell and last-known scorecard on the device. Reconnect resumes the score from the current server. Offline behaviour is implemented but not exhaustively device-tested.
+- Wicket notifications are **local browser notifications** for a connected client, after the user opts in. True server-side Web Push when the app is closed is not implemented.
+- Three grounded innings highlights are saved; with AI configured, the LLM can order the highlights.
+- The match uses a simplified five-over alternating-innings simulator, not a full professional match engine (e.g., no chase target or official match result).
+- Single-node SQLite persistence is intentional for the first build. No two-instance Redis deployment.
+- Stable first-pass moderation and Q&A are available offline but the live LLM provider must be configured and tested to demonstrate M6/M5 fully. No public hosted URL is included.
+
+## 9. Project tree
+
+```text
+krikbuzz-live/
+  client/              React, CSS and PWA assets
+  server/
+    index.js           API, auth, WS hub and simulator
+    store.js           Durable SQLite operations
+    cricket.js         Ball and prediction rules
+    ai.js              Constrained provider adapter
+  public/              Built frontend
+  tests/               Unit and API contract tests
+  scripts/load-test.js 50-client load test
+  package.json
+  .env.example
+  Dockerfile
+  render.yaml
+```
