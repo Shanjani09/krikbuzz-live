@@ -19,7 +19,7 @@ test('API contract, auth, locks, replay, persistent restart and 50-client live f
   const sockets=[];
   async function listen(s){await new Promise(r=>s.server.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.server.address().port}
   let base=await listen(service);
-  const req=async(path,body,token)=>{const r=await fetch(base+'/api'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()}};
+  const req=async(path,body,token,method=body===undefined?'GET':'POST')=>{const r=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()}};
   try{
     assert.deepEqual((await req('/health')).data,{status:'ok'});
     const signup=await req('/auth/signup',{email:'fan@test.local',password:'testPass!23',name:'Test Fan',role:'admin'});assert.equal(signup.status,201);assert.equal(signup.data.user.role,'fan');const token=signup.data.token;
@@ -51,13 +51,29 @@ test('API contract, auth, locks, replay, persistent restart and 50-client live f
     for(let i=0;i<4;i++)assert.equal((await req('/matches/demo/chat',{text:'Great match '+i},token)).status,201);
     assert.equal((await req('/matches/demo/chat',{text:'Another message'},token)).status,429);
     await until(()=>sockets.every(c=>c.messages.some(m=>m.type==='chat')),1000);
+    const originalMessages=(await req('/matches/demo/chat')).data.messages;
+    const deleteId=originalMessages.at(-1).id,deletePath='/matches/demo/chat/'+deleteId;
+    assert.equal((await req(deletePath,undefined,undefined,'DELETE')).status,401);
+    assert.equal((await req(deletePath,undefined,admin.data.token,'DELETE')).status,403);
+    assert.equal((await req(deletePath,undefined,token,'DELETE')).status,200);
+    assert.equal((await req(deletePath,undefined,token,'DELETE')).status,404);
+    await until(()=>sockets.every(c=>c.messages.some(m=>m.type==='chat_deleted'&&m.id===deleteId)),1000);
+    assert.ok(!(await req('/matches/demo/chat')).data.messages.some(m=>m.id===deleteId));
+    const newMessage=await req('/matches/demo/chat',{text:'A new innings awaits'},admin.data.token);
+    assert.equal(newMessage.status,201);assert.ok(newMessage.data.message.id>deleteId);
+    const chatReconnect=connect(base,7);sockets.push(chatReconnect);await chatReconnect.ready;
+    const snapshot=chatReconnect.messages.find(m=>m.type==='chat_history');
+    assert.ok(snapshot&&!snapshot.messages.some(m=>m.id===deleteId));
+    assert.ok(snapshot.messages.some(m=>m.id===newMessage.data.message.id));
     assert.equal((await req('/matches/demo/simulate',{},admin.data.token)).status,200);
     const last=service.store.getMatch().seq;
     for(const c of sockets)c.ws.terminate();
     await service.close();
     service=await createApp({dbPath,autoplay:false,seed:0});base=await listen(service);
     assert.equal(service.store.getMatch().seq,last);
-    assert.equal((await req('/matches/demo/chat')).data.messages.length,4);
+    const savedMessages=(await req('/matches/demo/chat')).data.messages;
+    assert.equal(savedMessages.length,4);assert.ok(!savedMessages.some(m=>m.id===deleteId));
+    assert.equal(service.store.db.prepare('SELECT text FROM chat WHERE id=?').get(deleteId).text,'');
     assert.equal((await req('/matches/demo/leaderboard')).data.leaderboard[0].points,10);
     assert.equal((await req('/auth/login',{email:'fan@test.local',password:'testPass!23'})).status,200);
   }finally{for(const c of sockets)c.ws.terminate();await service.close();rmSync(dir,{recursive:true,force:true})}

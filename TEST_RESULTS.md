@@ -15,3 +15,10 @@
 - External deployment and production-network latency have not been tested. Mobile CSS, PWA offline, and notification behaviour were implemented but have not received exhaustive device testing.
 
 Local measurements do not establish a remote-network SLA. Re-run the included load test on your final public URL.
+
+## Profile / navigation / chat update
+
+- Production build passed; updated automated suite: 9/9 passed.
+- Verified the Leaderboard navigation item stays highlighted in the desktop browser preview.
+- Tested profile menu, explicit sign-out and chat delete controls in a compiled UI smoke test using a mock signed-in session.
+- Contract test confirmed deletion is authenticated, owner-only, broadcast to 50 clients and persisted after restart. Migration test confirmed existing accounts and active chat rows survive the schema upgrade.

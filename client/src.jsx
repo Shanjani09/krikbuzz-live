@@ -8,6 +8,7 @@ const save=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value))}cat
 const flag=code=>code==='IND'?'🇮🇳':'🇦🇺';
 const time=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const initials=name=>name?.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase()||'F';
+const sections=[['match','Match centre','Match','◉'],['predictions','Predictions','Predict','◎'],['ask','Ask match','Ask AI','✦'],['leaderboard','Leaderboard','Ranks','♜'],['chat','Fan chat','Chat','◌']];
 const bucketLabels=[['0-5','Quiet over'],['6-10','Steady over'],['11+','Big over']];
 async function api(path,{method='GET',body,token,signal}={}){
   const res=await fetch(API+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{}),signal});
@@ -29,17 +30,37 @@ function AuthModal({onClose,onAuth}){
   async function submit(e){e.preventDefault();setBusy(true);setError('');try{const result=await api('/auth/'+mode,{method:'POST',body:mode==='signup'?{name,email,password}:{email,password}});onAuth(result);onClose()}catch(e){setError(e.message)}finally{setBusy(false)}}
   return <dialog ref={dialog} className="authDialog" aria-labelledby="auth-heading"><button className="close" onClick={onClose} aria-label="Close sign-in dialog">×</button><div className="authLogo"><span className="brandMark">K</span></div><h2 id="auth-heading">{mode==='login'?'Welcome back':'Join the match'}</h2><p>Predict the action, chat with fans, and climb the leaderboard.</p><div className="authSwitch"><button className={mode==='login'?'chosen':''} onClick={()=>{setMode('login');setError('')}}>Sign in</button><button className={mode==='signup'?'chosen':''} onClick={()=>{setMode('signup');setError('')}}>Create account</button></div><form onSubmit={submit} className="authForm">{mode==='signup'&&<label>Name<input value={name} onChange={e=>setName(e.target.value)} autoComplete="name" required minLength={2} maxLength={60}/></label>}<label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" required/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete={mode==='signup'?'new-password':'current-password'} minLength={8} required/></label>{error&&<p role="alert" className="error">{error}</p>}<button className="primary" disabled={busy}>{busy?'Please wait…':mode==='login'?'Sign in':'Create account'}</button></form></dialog>
 }
+function ProfileMenu({user,points,onSignOut}){
+  const [open,setOpen]=useState(false),wrap=useRef(null),trigger=useRef(null);
+  useEffect(()=>{
+    if(!open)return;
+    function outside(e){if(!wrap.current?.contains(e.target))setOpen(false)}
+    function key(e){if(e.key==='Escape'){setOpen(false);trigger.current?.focus()}}
+    document.addEventListener('pointerdown',outside);document.addEventListener('keydown',key);
+    return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key)}
+  },[open]);
+  return <div className="accountWrap" ref={wrap}>
+    <button ref={trigger} className="account" aria-label="Open profile" aria-expanded={open} aria-controls="profile-menu" onClick={()=>setOpen(v=>!v)}><span className="avatar">{initials(user.name)}</span><span className="accountName">{user.name.split(' ')[0]}</span><span className="accountChevron" aria-hidden="true">{open?'⌃':'⌄'}</span></button>
+    {open&&<section id="profile-menu" className="profileMenu" aria-label="Your profile">
+      <div className="profileIdentity"><span className="avatar profileAvatar">{initials(user.name)}</span><div><strong>{user.name}</strong><p>{user.email}</p></div></div>
+      <div className="profileStats"><div><span>Account role</span><strong className="roleLabel">{user.role}</strong></div><div><span>Prediction points</span><strong className="profilePoints">{points} pts</strong></div></div>
+      <button className="profileSignout" onClick={onSignOut}>Sign out</button>
+    </section>}
+  </div>
+}
 function App(){
   const cached=useRef(read('krikbuzz-cache',null)).current;
   const [match,setMatch]=useState(cached?.match||null),[balls,setBalls]=useState(cached?.balls||[]),[leaderboard,setLeaderboard]=useState([]),[chat,setChat]=useState([]),[summaries,setSummaries]=useState([]),[status,setStatus]=useState('connecting'),[error,setError]=useState(''),[tab,setTab]=useState('commentary'),[auth,setAuth]=useState(()=>read('krikbuzz-auth',null)),[authOpen,setAuthOpen]=useState(false),[predictions,setPredictions]=useState([]),[bucket,setBucket]=useState(''),[predictionMsg,setPredictionMsg]=useState(''),[predBusy,setPredBusy]=useState(false),[chatText,setChatText]=useState(''),[chatError,setChatError]=useState(''),[chatBusy,setChatBusy]=useState(false),[question,setQuestion]=useState(''),[answers,setAnswers]=useState([]),[askBusy,setAskBusy]=useState(false),[notify,setNotify]=useState(typeof Notification!=='undefined'&&Notification.permission==='granted');
-  const seq=useRef(cached?.match?.seq||0),wsRef=useRef(null),retry=useRef(null),chatEnd=useRef(null),notifyRef=useRef(notify),authRef=useRef(auth),chatSeen=useRef(new Set()),activeRef=useRef(true);
+  const [activeSection,setActiveSection]=useState('match'),[deleteCandidate,setDeleteCandidate]=useState(null),[deleteBusy,setDeleteBusy]=useState(false);
+  const navigationUntil=useRef(0),lastChatId=useRef(0);
+  const seq=useRef(cached?.match?.seq||0),wsRef=useRef(null),retry=useRef(null),chatEnd=useRef(null),notifyRef=useRef(notify),authRef=useRef(auth),chatSeen=useRef(new Set()),deletedChatIds=useRef(new Set()),activeRef=useRef(true);
   notifyRef.current=notify;authRef.current=auth;
   useEffect(()=>{if(match)save('krikbuzz-cache',{match,balls:balls.slice(-80)})},[match,balls]);
   const refreshPredictions=useCallback(async()=>{
     const t=authRef.current?.token;if(!t){setPredictions([]);return}
-    try{const d=await api(MATCH+'/predictions',{token:t});setPredictions(d.predictions)}catch(e){if(e.status===401){setAuth(null);localStorage.removeItem('krikbuzz-auth')}} 
+    try{const d=await api(MATCH+'/predictions',{token:t});setPredictions(d.predictions)}catch(e){if(e.status===401&&authRef.current?.token===t){setAuth(null);localStorage.removeItem('krikbuzz-auth')}} 
   },[]);
-  useEffect(()=>{if(!auth)return;api('/auth/me',{token:auth.token}).then(()=>refreshPredictions()).catch(()=>{setAuth(null);localStorage.removeItem('krikbuzz-auth')})},[auth,refreshPredictions]);
+  useEffect(()=>{if(!auth)return;const token=auth.token;api('/auth/me',{token}).then(()=>{if(authRef.current?.token===token)refreshPredictions()}).catch(e=>{if(e.status===401&&authRef.current?.token===token){setAuth(null);localStorage.removeItem('krikbuzz-auth')}})},[auth,refreshPredictions]);
   function acceptBall(b,live){
     if(b.seq<=seq.current)return;
     if(b.seq!==seq.current+1){wsRef.current?.close(4000,'Sequence gap');return}
@@ -75,7 +96,9 @@ function App(){
           if(msg.type==='commentary')setBalls(prev=>prev.map(b=>b.seq===msg.seq?{...b,commentary:msg.commentary,commentarySource:msg.commentarySource}:b));
           if(msg.type==='leaderboard'){setLeaderboard(msg.leaderboard);refreshPredictions()}
           if(msg.type==='summary')setSummaries(prev=>[msg,...prev.filter(s=>s.innings!==msg.innings)].slice(0,4));
-          if(msg.type==='chat'&&!chatSeen.current.has(msg.id)){chatSeen.current.add(msg.id);setChat(prev=>[...prev,msg].slice(-100))}
+          if(msg.type==='chat_history'){chatSeen.current=new Set(msg.messages.map(x=>x.id));setChat(msg.messages)}
+          if(msg.type==='chat')receiveChat(msg);
+          if(msg.type==='chat_deleted'){deletedChatIds.current.add(msg.id);setChat(prev=>prev.filter(m=>m.id!==msg.id))}
         }catch{}
       };
       ws.onerror=()=>ws.close();
@@ -88,19 +111,65 @@ function App(){
     boot();
     return()=>{stop=true;activeRef.current=false;clearTimeout(retry.current);wsRef.current?.close()};
   },[]);
-  useEffect(()=>{if(chatEnd.current&&chat.length)chatEnd.current.scrollTop=chatEnd.current.scrollHeight},[chat.length]);
+  useEffect(()=>{
+    const newest=chat.at(-1)?.id||0;
+    if(chatEnd.current&&newest>lastChatId.current)chatEnd.current.scrollTop=chatEnd.current.scrollHeight;
+    lastChatId.current=newest;
+  },[chat]);
+  useEffect(()=>{
+    let raf=0;
+    function update(){
+      raf=0;
+      if(Date.now()<navigationUntil.current)return;
+      if(window.scrollY<24){setActiveSection('match');return}
+      const line=(document.querySelector('.topbar')?.getBoundingClientRect().bottom||70)+32;
+      const visible=sections.slice(1).find(([id])=>{const r=document.getElementById(id)?.getBoundingClientRect();return r&&r.top<=line&&r.bottom>line});
+      if(visible){setActiveSection(visible[0]);return}
+      // At the document end, the last card may be visible without being able to reach the header.
+      if(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-5){
+        const chatCard=document.getElementById('chat')?.getBoundingClientRect();
+        if(chatCard&&chatCard.top<window.innerHeight-80){setActiveSection('chat');return}
+      }
+      setActiveSection('match');
+    }
+    function scroll(){if(!raf)raf=requestAnimationFrame(update)}
+    function manual(){navigationUntil.current=0}
+    function keyboard(e){if(['PageUp','PageDown','Home','End','ArrowUp','ArrowDown',' '].includes(e.key)&&!['INPUT','TEXTAREA','BUTTON'].includes(e.target.tagName))manual()}
+    window.addEventListener('scroll',scroll,{passive:true});window.addEventListener('wheel',manual,{passive:true});window.addEventListener('touchmove',manual,{passive:true});window.addEventListener('keydown',keyboard);
+    return()=>{window.removeEventListener('scroll',scroll);window.removeEventListener('wheel',manual);window.removeEventListener('touchmove',manual);window.removeEventListener('keydown',keyboard);cancelAnimationFrame(raf)}
+  },[]);
   const score=match?.score,t=score?.predictionTarget;
   const prevTarget=useRef('');
   useEffect(()=>{const id=t?t.innings+':'+t.over:'';if(id!==prevTarget.current){prevTarget.current=id;setBucket('');setPredictionMsg('')}},[t?.innings,t?.over]);
   const myPrediction=predictions.find(p=>p.innings===t?.innings&&p.over===t?.over),myPoints=leaderboard.find(r=>r.userId===auth?.user?.id)?.points||0;
   async function predict(){if(!auth){setAuthOpen(true);return}if(!t||!bucket)return;setPredBusy(true);setPredictionMsg('');try{const result=await api(MATCH+'/predictions',{method:'POST',token:auth.token,body:{...t,bucket}});setPredictions(p=>[result.prediction,...p]);setPredictionMsg('Prediction locked in!')}catch(e){setPredictionMsg(e.message)}finally{setPredBusy(false)}}
-  async function sendChat(e){e.preventDefault();if(!auth){setAuthOpen(true);return}if(!chatText.trim())return;setChatBusy(true);setChatError('');try{await api(MATCH+'/chat',{method:'POST',body:{text:chatText},token:auth.token});setChatText('')}catch(e){setChatError(e.message)}finally{setChatBusy(false)}}
+  function receiveChat(message){
+    if(!message||chatSeen.current.has(message.id)||deletedChatIds.current.has(message.id))return;
+    chatSeen.current.add(message.id);setChat(prev=>[...prev,message].sort((a,b)=>a.id-b.id).slice(-100));
+  }
+  async function sendChat(e){
+    e.preventDefault();if(!auth){setAuthOpen(true);return}if(!chatText.trim())return;
+    setChatBusy(true);setChatError('');
+    try{const result=await api(MATCH+'/chat',{method:'POST',body:{text:chatText},token:auth.token});receiveChat(result.message);setChatText('')}catch(e){setChatError(e.message)}finally{setChatBusy(false)}
+  }
+  async function deleteMessage(id){
+    if(!auth||deleteBusy)return;
+    setDeleteBusy(true);setChatError('');
+    try{await api(MATCH+'/chat/'+id,{method:'DELETE',token:auth.token});deletedChatIds.current.add(id);setChat(prev=>prev.filter(m=>m.id!==id));setDeleteCandidate(null)}
+    catch(e){setChatError(e.message);if(e.status===404){setChat(prev=>prev.filter(m=>m.id!==id));setDeleteCandidate(null)}}
+    finally{setDeleteBusy(false)}
+  }
+  function signOut(){authRef.current=null;setAuth(null);setPredictions([]);setDeleteCandidate(null);localStorage.removeItem('krikbuzz-auth')}
   async function ask(q){q=q.trim();if(!q||askBusy)return;setQuestion('');setAskBusy(true);setAnswers(a=>[...a,{q,a:null}]);try{const d=await api(MATCH+'/ask',{method:'POST',body:{question:q}});setAnswers(a=>a.map((x,i)=>i===a.length-1?{...x,a:d.answer,seq:d.asOfSeq}:x))}catch(e){setAnswers(a=>a.map((x,i)=>i===a.length-1?{...x,a:e.message,error:true}:x))}finally{setAskBusy(false)}}
   async function enableNotifications(){if(!('Notification'in window)){alert('Notifications are not supported in this browser.');return}setNotify(await Notification.requestPermission()==='granted')}
   async function simulate(){try{await api(MATCH+'/simulate',{method:'POST',token:auth.token})}catch(e){setError(e.message)}}
-  function go(id){document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'})}
+  function go(id){
+    setActiveSection(id);
+    navigationUntil.current=Date.now()+1200;
+    document.getElementById(id)?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+  }
   const team=score?.team||'IND',opp=score?.opposition||'AUS',batters=Object.entries(score?.batters||{}).sort((a,b)=>b[1].runs-a[1].runs),overBalls=score?.currentOver?.length?score.currentOver:score?.lastOver||[];
-  return <><header className="topbar"><div className="topInner"><a className="brand" href="/" aria-label="Krikbuzz Live home"><span className="brandMark">K</span><span>krikbuzz<span className="brandLive">live</span></span></a><nav aria-label="Main navigation"><button className="navActive" onClick={()=>go('match')}>Match centre</button><button onClick={()=>go('predictions')}>Predictions</button><button onClick={()=>go('leaderboard')}>Leaderboard</button></nav><div className="topActions"><span className={'connection '+status}><i></i>{status==='live'?'Connected':status==='offline'?'Offline':'Reconnecting'}</span><button className={'notification '+(notify?'enabled':'')} onClick={enableNotifications} aria-label="Enable wicket notifications" title="Wicket notifications">{notify?'🔔':'♧'}</button>{auth?<button className="account" onClick={()=>{setAuth(null);setPredictions([]);localStorage.removeItem('krikbuzz-auth')}} title="Sign out"><span className="avatar">{initials(auth.user.name)}</span><span className="accountName">{auth.user.name.split(' ')[0]}</span><span className="signOut">Sign out</span></button>:<button className="signButton" onClick={()=>setAuthOpen(true)}>Sign in</button>}</div></div></header>
+  return <><header className="topbar"><div className="topInner"><a className="brand" href="/" aria-label="Krikbuzz Live home"><span className="brandMark">K</span><span>krikbuzz<span className="brandLive">live</span></span></a><nav aria-label="Main navigation">{sections.map(([id,label])=><button key={id} className={activeSection===id?'navActive':''} aria-current={activeSection===id?'location':undefined} onClick={()=>go(id)}>{label}</button>)}</nav><div className="topActions"><span className={'connection '+status}><i></i>{status==='live'?'Connected':status==='offline'?'Offline':'Reconnecting'}</span><button className={'notification '+(notify?'enabled':'')} onClick={enableNotifications} aria-label="Enable wicket notifications" title="Wicket notifications">{notify?'🔔':'♧'}</button>{auth?<ProfileMenu user={auth.user} points={myPoints} onSignOut={signOut}/>:<button className="signButton" onClick={()=>setAuthOpen(true)}>Sign in</button>}</div></div></header>
   <main id="match" className="main"><div className="intro"><div><div className="eyebrow"><span className="liveTag"><i></i> LIVE DEMO</span><span className="introDivider"></span> T5 EXHIBITION SERIES</div><h1>Match centre</h1><p>India vs Australia · Simulated exhibition</p></div><div className="demoNotice"><span>◉</span> Simulated match · New ball every 2.5s</div></div>
   {error&&<div role="status" className="banner">{error}</div>}
   {status!=='live'&&match&&<div role="status" className="banner">Showing the most recently saved score. Live updates will resume automatically.</div>}
@@ -117,10 +186,10 @@ function App(){
     <Panel id="predictions" icon="◎" title="Predict the over" kicker="Put your cricket instincts to the test" extra={<span className="pointsPill">★ {myPoints} pts</span>}><div className="panelBody"><div className="targetRow"><span>UP NEXT</span><strong>{t?'Innings '+t.innings+' · Over '+t.over:'Calculating…'}</strong></div><p className="question">How many runs will be scored?</p><div className="bucketGrid">{bucketLabels.map(([b,label])=><button key={b} disabled={!!myPrediction||!t||predBusy} aria-pressed={(myPrediction?.bucket||bucket)===b} className={'bucket '+((myPrediction?.bucket||bucket)===b?'selected':'')} onClick={()=>setBucket(b)}><strong>{b}</strong><span>{label}</span></button>)}</div><button className="primary full" disabled={!!myPrediction||(!bucket&&!!auth)||!t||predBusy} onClick={predict}>{myPrediction?'✓ Prediction locked':predBusy?'Submitting…':auth?'Lock prediction':'Sign in to predict'}</button>{predictionMsg&&<p className={predictionMsg.startsWith('Prediction locked')?'success':'error'} role="status">{predictionMsg}</p>}<div className="pointsInfo"><span><b>+10</b> Correct bucket</span><span><b>+3</b> Adjacent bucket</span></div>{predictions.some(p=>p.points!==null)&&<div className="recentPrediction">Last result: <strong>{predictions.find(p=>p.points!==null)?.points} points</strong></div>}</div></Panel>
     <Panel id="ask" icon="✦" title="Ask the match" kicker="Answers grounded in live match data" extra={<span className="aiPill">{match?.aiEnabled?'AI ON':'DATA MODE'}</span>}><div className="panelBody"><div className="askIntro"><span className="sparkle">✦</span><p>Ask anything about this simulated match. I'll only answer from recorded statistics.</p></div>{answers.length>0&&<div className="answerList" aria-live="polite">{answers.slice(-4).map((m,i)=><div key={i}><div className="asked">{m.q}</div><div className={'answer '+(m.error?'error':'')}>{m.a||'Checking the scorecard…'}{m.seq&&<small>Verified through ball #{m.seq}</small>}</div></div>)}</div>}<div className="suggestions">{['Who is the top scorer?','What is the run rate?','What happened last ball?'].map(q=><button key={q} disabled={askBusy} onClick={()=>ask(q)}>{q}</button>)}</div><form className="sendForm" onSubmit={e=>{e.preventDefault();ask(question)}}><input aria-label="Ask a match question" placeholder="Ask a match question…" value={question} onChange={e=>setQuestion(e.target.value)} maxLength={500}/><button aria-label="Send question" disabled={!question.trim()||askBusy} type="submit">↑</button></form></div></Panel>
     <Panel id="leaderboard" icon="♜" title="Leaderboard" kicker="Top prediction-ranked fans" extra={<span className="subtleBadge">LIVE</span>}><div className="leaderboard">{leaderboard.length?leaderboard.slice(0,8).map(r=><div className={'rankRow '+(r.userId===auth?.user?.id?'me':'')} key={r.userId}><span className={'rank rank'+r.rank}>{r.rank}</span><span className="avatar">{initials(r.name)}</span><div className="rankName"><strong>{r.name}{r.userId===auth?.user?.id?' (you)':''}</strong><small>{r.correct} correct · {r.predictions} predictions</small></div><strong className="rankPoints">{r.points}<small> pts</small></strong></div>):<div className="empty compact">No prediction scores yet. Be the first to predict!</div>}</div></Panel>
-    <Panel id="chat" icon="◌" title="Fan chat" kicker="The stands, wherever you are" extra={<span className="subtleBadge">{match?.aiEnabled?'AI MODERATED':'MODERATED'}</span>}><div className="panelBody"><div className="chatMessages" ref={chatEnd} aria-live="polite" aria-label="Fan messages">{chat.length?chat.map(m=><div key={m.id} className="chatMessage"><span className="avatar">{initials(m.name)}</span><div><div className="messageName"><strong>{m.name}</strong><small>{time(m.createdAt)}</small></div><p>{m.text}</p></div></div>):<p className="muted">No messages yet. Start the conversation!</p>}</div>{chatError&&<p className="error" role="alert">{chatError}</p>}<form className="sendForm" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} onChange={e=>setChatText(e.target.value)} placeholder={auth?'Write a message…':'Sign in to join the chat'} maxLength={300}/><button aria-label="Send chat message" type="submit" disabled={chatBusy||(!chatText.trim()&&!!auth)}>↑</button></form>{!auth&&<button className="textButton" onClick={()=>setAuthOpen(true)}>Sign in to chat</button>}</div></Panel>
+    <Panel id="chat" icon="◌" title="Fan chat" kicker="The stands, wherever you are" extra={<span className="subtleBadge">{match?.aiEnabled?'AI MODERATED':'MODERATED'}</span>}><div className="panelBody"><div className="chatMessages" ref={chatEnd} aria-live="polite" aria-label="Fan messages">{chat.length?chat.map(m=><div key={m.id} className={'chatMessage '+(m.userId===auth?.user?.id?'ownMessage':'')}><span className="avatar">{initials(m.name)}</span><div><div className="messageName"><strong>{m.userId===auth?.user?.id?'You':m.name}</strong><small>{time(m.createdAt)}</small>{m.userId===auth?.user?.id&&<button type="button" className="deleteMessage" aria-label="Delete your message" title="Delete message" disabled={deleteBusy} onClick={()=>setDeleteCandidate(m.id)}>Delete</button>}</div><p>{m.text}</p>{deleteCandidate===m.id&&m.userId===auth?.user?.id&&<div className="deleteConfirm" role="group" aria-label="Confirm message deletion"><span>Delete this message?</span><button type="button" onClick={()=>setDeleteCandidate(null)} disabled={deleteBusy}>Cancel</button><button type="button" className="confirmDelete" disabled={deleteBusy} onClick={()=>deleteMessage(m.id)}>{deleteBusy?'Deleting…':'Delete'}</button></div>}</div></div>):<p className="muted">No messages yet. Start the conversation!</p>}</div>{chatError&&<p className="error" role="alert">{chatError}</p>}<form className="sendForm" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} onChange={e=>setChatText(e.target.value)} placeholder={auth?'Write a message…':'Sign in to join the chat'} maxLength={300}/><button aria-label="Send chat message" type="submit" disabled={chatBusy||(!chatText.trim()&&!!auth)}>↑</button></form>{!auth&&<button className="textButton" onClick={()=>setAuthOpen(true)}>Sign in to chat</button>}</div></Panel>
     {auth?.user?.role==='admin'&&<Panel icon="⚙" title="Admin controls"><div className="panelBody"><button className="primary full" onClick={simulate}>Simulate a delivery</button></div></Panel>}
   </aside></div><footer><span className="footerBrand">krikbuzz live</span><span>Demo scores are simulated. Not an official match feed.</span></footer></main>
-  <nav className="mobileNav" aria-label="Mobile navigation"><button onClick={()=>go('match')}><span>◉</span>Match</button><button onClick={()=>go('predictions')}><span>◎</span>Predict</button><button onClick={()=>go('ask')}><span>✦</span>Ask AI</button><button onClick={()=>go('chat')}><span>◌</span>Chat</button></nav>
+  <nav className="mobileNav" aria-label="Mobile navigation">{sections.map(([id,label,short,icon])=><button key={id} className={activeSection===id?'navActive':''} aria-current={activeSection===id?'location':undefined} aria-label={label} onClick={()=>go(id)}><span aria-hidden="true">{icon}</span>{short}</button>)}</nav>
   {authOpen&&<AuthModal onClose={()=>setAuthOpen(false)} onAuth={a=>{setAuth(a);save('krikbuzz-auth',a)}}/>}</>
 }
 createRoot(document.getElementById('root')).render(<App/>);

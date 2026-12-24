@@ -65,13 +65,14 @@ All response bodies are JSON. Authentication returns a signed JWT; supply it as 
 | GET | /api/matches/demo/leaderboard | `{leaderboard:[...]}` |
 | POST | /api/matches/demo/chat | Auth: `{text}` → message (201), abuse (422), rate limit (429) |
 | GET | /api/matches/demo/chat | `{messages:[...]}` |
+| DELETE | /api/matches/demo/chat/:messageId | Auth: owner only → `{deleted:true,id}` (200), other user (403), missing (404) |
 | POST | /api/matches/demo/ask | `{question}` → `{answer,asOfSeq,grounded,aiEnabled}` |
 | GET | /api/matches/demo/summaries | Three stored highlights per recent completed innings |
 | POST | /api/matches/demo/simulate | Admin only; advances the match by one ball |
 
 Prediction locks: the server exposes `score.predictionTarget` with the presently eligible next over. Predictions for already started or completed overs fail with 409. One prediction per fan per over is enforced by the SQL UNIQUE constraint. Correct bucket = 10, adjacent = 3, other = 0. A partial over or unplayed over ended by an all-out innings is void. No real-money betting.
 
-WS messages may also carry `type: "chat"`, `"leaderboard"`, `"commentary"` or `"summary"`; clients should branch on the type. A ready message marks the end of ordered replay. Public subscribers read scores, chat and rankings; authoring endpoints require authentication.
+WS messages may also carry `type: "chat"`, `"leaderboard"`, `"commentary"` or `"summary"`, `"chat_history"` and `"chat_deleted"`; clients should branch on the type. A chat snapshot is sent at every WebSocket reconnect, so deleted messages cannot return from old local state. A ready message marks the end of ordered replay. Public subscribers read scores, chat and rankings; authoring endpoints require authentication. The owner of a chat message can delete it after confirmation; the server erases the text, retains its ID to avoid reuse, and broadcasts a deletion event to all connected fans.
 
 Example PowerShell check (no Postman needed):
 
@@ -121,7 +122,7 @@ The single process runs into socket memory, file-descriptor and network-egress l
 npm test
 ```
 
-The tests check legal-ball scoring, extras, innings rollover, bucket boundaries, duplicate/late predictions, points, all API endpoints, roles, rate limits, moderation, unsupported Q&A, persistence across restart and 50 concurrent WebSocket clients with replay. AI response handling is tested using a mocked provider, not a real key.
+The tests check legal-ball scoring, extras, innings rollover, bucket boundaries, duplicate/late predictions, points, all API endpoints, roles, rate limits, moderation, owner-only message deletion, deletion broadcast to 50 clients, legacy database migration, unsupported Q&A, persistence across restart and 50 concurrent WebSocket clients with replay. AI response handling is tested using a mocked provider, not a real key.
 
 Run a separate load test against an actual running deployment:
 

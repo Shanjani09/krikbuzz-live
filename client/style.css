@@ -8,3 +8,39 @@
 .bucket span,.suggestions button,.pointsInfo,.targetRow,.panelHead p,.askIntro p,.feedHeader p,.overHeader p{font-size:13px}
 .question,.feedText p,.chatMessage p,.sendForm input,.answer{font-size:14px}
 @media(max-width:560px){.bucket span{font-size:11px}.suggestions button{font-size:12px}.panelHead p,.pointsInfo{font-size:12px}.feedText p{font-size:13px}}
+
+/* Account menu, selected navigation and owner-only chat actions. */
+.accountWrap{position:relative}
+.account{border:1px solid transparent;border-radius:9px;padding:4px 6px}
+.account:hover,.account[aria-expanded="true"]{background:#1a2b43;border-color:#354b64}
+.accountChevron{font-size:17px;line-height:1;color:#a6b7cd}
+.profileMenu{position:absolute;right:0;top:calc(100% + 12px);width:min(302px,calc(100vw - 24px));padding:16px;background:#17243a;border:1px solid #3a506b;border-radius:12px;box-shadow:0 16px 42px #0007;z-index:25}
+.profileIdentity{display:flex;align-items:center;gap:12px;padding-bottom:15px;border-bottom:1px solid var(--border)}
+.profileAvatar{width:44px;height:44px;font-size:15px;background:#214d49;color:#81e8c5}
+.profileIdentity>div{min-width:0}
+.profileIdentity strong{font-size:16px;overflow-wrap:anywhere}
+.profileIdentity p{font-size:13px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.profileStats{display:flex;flex-direction:column;gap:11px;padding:14px 0;color:#b2c0d4;font-size:13px}
+.profileStats>div{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.profileStats strong{color:#eff5ff}
+.profileStats .roleLabel{text-transform:capitalize}
+.profileStats .profilePoints{color:var(--accent)}
+.profileSignout{width:100%;border:1px solid #704553;background:#3b2a39;color:#ffb6c0;font-size:14px;font-weight:700;border-radius:8px;padding:10px}
+.profileSignout:hover{background:#532e41}
+.panel{scroll-margin-top:0}
+.topInner nav button:hover:not(.navActive){color:#e4edfc}
+.topInner nav button.navActive{color:var(--accent)}
+.mobileNav button.navActive{position:relative;color:var(--accent);background:#1a373a}
+.mobileNav button.navActive:after{top:0;bottom:auto;left:22%;right:22%;height:3px}
+.mobileNav button:not(.navActive) span{color:#9eafc7}
+.messageName{gap:6px}
+.deleteMessage{margin-left:auto;color:#ffafba;font-size:11px;border:1px solid #6f4553;background:#382a3a;border-radius:5px;padding:4px 7px;line-height:1.3;font-weight:650}
+.deleteMessage:hover{background:#573045}
+.ownMessage .avatar{background:#214d49;color:#81e8c5}
+.deleteConfirm{margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid #704553;background:#2c2434;border-radius:7px}
+.deleteConfirm>span{font-size:11px;color:#f4c4cb;flex-basis:100%}
+.deleteConfirm button{font-size:11px;padding:5px 8px;border-radius:5px;border:1px solid #57657c;color:#d6dfed}
+.deleteConfirm .confirmDelete{background:#a64459;border-color:#b55064;color:white}
+@media(max-width:1200px){.topInner{gap:24px}.topInner nav{gap:16px}.topActions{gap:12px}}
+@media(max-width:980px){.topInner nav{display:none}.mobileNav{display:flex;position:fixed;bottom:0;z-index:9;height:62px;background:#111d2eeb;border-top:1px solid var(--border);left:0;right:0;justify-content:space-around;backdrop-filter:blur(14px);padding-bottom:env(safe-area-inset-bottom)}.mobileNav button{color:#a1b6cc;font-size:11px;display:flex;align-items:center;flex-direction:column;justify-content:center;gap:2px;flex:1}.mobileNav button span{font-size:21px;line-height:1}.main{padding-bottom:80px}}
+@media(max-width:560px){.profileMenu{right:-4px}.account{padding:3px}.accountChevron{font-size:14px}.mobileNav button{font-size:10px}}

@@ -90,6 +90,7 @@ export async function createApp({dbPath=process.env.DB_PATH||resolve(root,'data/
       // Replay and registration are synchronous: the single event loop cannot tick in between.
       for(const ball of store.balls(since))send(ws,ball);
       clients.add(ws);
+      send(ws,{type:'chat_history',messages:store.chats()});
       send(ws,{type:'ready',seq:store.getMatch().seq});
     });
   });
@@ -146,6 +147,13 @@ export async function createApp({dbPath=process.env.DB_PATH||resolve(root,'data/
     try{allowed=await moderate(text)}catch{return res.status(503).json({error:'AI moderation is temporarily unavailable; please try again.'})}
     if(!allowed)return res.status(422).json({error:'Message blocked by moderation. Keep the chat respectful.'});
     const message=store.chat(text,req.user);broadcast(message);res.status(201).json({message});
+  });
+  app.delete('/api/matches/:id/chat/:messageId',match,auth,(req,res)=>{
+    const id=Number(req.params.messageId);
+    if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Invalid message ID.'});
+    const event=store.deleteChat(id,req.user.id);
+    broadcast(event);
+    res.json({deleted:true,id});
   });
   app.get('/api/matches/:id/summaries',match,(_req,res)=>res.json({summaries:store.summaries()}));
   app.post('/api/matches/:id/ask',match,async(req,res)=>{
