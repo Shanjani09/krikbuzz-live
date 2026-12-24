@@ -1,24 +1,41 @@
-# Local verification
+# Final local verification
 
-- Production frontend build: succeeded using Vite.
-- Automated suite: 8 tests passed, 0 failed.
-- The contract integration test verified JWT signup/login, role enforcement, health/matches/replay, duplicate and late prediction rejection, 10-point scoring, leaderboard, 422 abusive chat, 429 chat rate limiting, Q&A refusal, restart persistence, and 50 WebSocket clients.
-- Independent live load test against a locally running Node server at the default 2.5-second delivery interval:
-  - 50/50 clients received sequence 13 (1 ms arrival spread)
-  - 50/50 clients received sequence 14 (1 ms arrival spread)
-  - 50/50 clients received sequence 15 (2 ms arrival spread)
-  - 50/50 clients received sequence 16 (1 ms arrival spread)
-  - Worst observed creation-to-receipt latency: 3 ms on the local host.
-  - Disconnected client replayed 2 missed deliveries in sequence.
-- Browser QA: desktop layout, continuously updating scoreboard, scorecard tab, top-scorer Q&A, and sign-in dialog visibly verified.
-- AI adapter response constraints verified with a mock response. Real LLM testing requires the user's provider key and remains pending.
-- External deployment and production-network latency have not been tested. Mobile CSS, PWA offline, and notification behaviour were implemented but have not received exhaustive device testing.
+## Automated tests
 
-Local measurements do not establish a remote-network SLA. Re-run the included load test on your final public URL.
+Node.js 24.24.0, production Vite build: passed.
 
-## Profile / navigation / chat update
+- 15 tests total: 14 passed, 0 failed, 1 skipped (actual Redis service required).
+- Auth: signup, login, JWT verification, role enforcement, duplicate accounts and data persistence across restart.
+- Score: ordered replay, legal-ball count, extras, free hit, innings rollovers and run-rate calculation.
+- Predictions: unique entries, server-side locking and bucket points, atomic score update and leaderboard.
+- Chat: rate limiting, moderation, ownership, deletion broadcast and migration of existing chat data.
+- AI: model output constraints with mocked responses; stored-data answers, batting stats, last wicket, refusal cases and unavailable innings.
+- Two hubs on shared storage: cross-instance auth, predictions, rate limit, chat, ordered replay and recovery of dropped ball events, with injected pub/sub transport.
+- Push: authenticated subscriptions, invalid endpoint rejection, payload delivery to an injected sender, unsubscribe.
+- PWA: service worker shell cache, offline navigation, push event handler and notification click handler tested in an isolated environment.
 
-- Production build passed; updated automated suite: 9/9 passed.
-- Verified the Leaderboard navigation item stays highlighted in the desktop browser preview.
-- Tested profile menu, explicit sign-out and chat delete controls in a compiled UI smoke test using a mock signed-in session.
-- Contract test confirmed deletion is authenticated, owner-only, broadcast to 50 clients and persisted after restart. Migration test confirmed existing accounts and active chat rows survive the schema upgrade.
+## Independent live load test
+
+The default 2.5-second simulator ran against a locally started Node service with a fresh SQLite file:
+
+| Ball sequence | Fans receiving the ball | Arrival spread |
+| --- | --- | --- |
+| 13 | 50/50 | 2 ms |
+| 14 | 50/50 | 2 ms |
+| 15 | 50/50 | 1 ms |
+| 16 | 50/50 | 1 ms |
+
+Worst observed local creation-to-receipt latency: 7 ms.
+The disconnected client replayed two missed deliveries in order.
+These local results are not a guarantee of remote production-network performance.
+
+## Frontend
+
+Production build passed. Compiled UI smoke test using a mock signed-in session confirmed the account menu does not sign the user out, profile details are shown, sign-out is explicit, active navigation is highlighted, only the chat owner's delete button is shown, confirmation works, and the correct DELETE request is sent. The earlier desktop browser check verified the updating score, commentary, scorecard, sign-in dialog and stored-data Q&A.
+
+## External verification still required
+
+- Configure your own LLM key, then run `npm run check-ai`. No real external LLM key was supplied.
+- Run the optional real Redis test with Docker Compose and `REDIS_TEST_URL`.
+- Deploy an always-on HTTPS/WSS service, then run the load test against its public URL.
+- Verify actual browser push delivery, microphone permissions and offline behaviour on a supported device. Mock and isolated tests do not establish end-to-end external delivery.

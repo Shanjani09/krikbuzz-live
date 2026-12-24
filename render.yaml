@@ -1,4 +1,3 @@
-# Example blueprint; an always-on service and persistent disk may require payment.
 services:
   - type: web
     name: krikbuzz-live

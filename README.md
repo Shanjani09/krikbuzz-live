@@ -14,7 +14,9 @@ npm run build
 npm start
 ```
 
-Open **http://localhost:3000** in Chrome. You can browse without signing in; create a fan account to predict and post chat. The simulator creates a delivery every 2.5 seconds even if no one is connected, and it loops indefinitely. The first run seeds 12 demo deliveries. Each delivery receives a globally increasing sequence number, including wides and no-balls. All persistent data are saved in `data/krikbuzz.sqlite` by default. A fresh database creates its own secure JWT key if no explicit secret is configured.
+If `npm start` says it cannot find Express, run `npm ci` in the extracted folder first. Do not run the ZIP directly. If your Node version is below 24, upgrade it and reopen PowerShell.
+
+Open **http://localhost:3000** in Chrome or Edge. You can browse without signing in; create a fan account to predict and post chat. The simulator creates a delivery every 2.5 seconds even if no one is connected, and it loops indefinitely. The first run seeds 12 demo deliveries. Each delivery receives a globally increasing sequence number, including wides and no-balls. All persistent data are saved in `data/krikbuzz.sqlite` by default. A fresh database creates its own secure JWT key if no explicit secret is configured.
 
 `npm run dev` watches backend source; run `npm run build` again after changing frontend source. Stop the server with Ctrl+C. Never commit the `.env` file.
 
@@ -41,7 +43,13 @@ Restart the server. The match information endpoint reports `aiEnabled: true` whe
 
 The app does not ask the LLM to generate numerical statistics: it selects one of three proven-safe ball descriptions and chooses a fixed intent for questions. The server computes the exact number from the current persisted innings; an unsupported question is refused. The model never has access to auth tokens, passwords or a database write tool. Chat messages are treated as untrusted input and are not rendered as HTML.
 
-**Live provider testing remains to be done with your own key.** An automated mock test checks the provider-response validation, invalid choices, moderation and summary ordering.
+Before submitting, test the configured provider with:
+
+```powershell
+npm run check-ai
+```
+
+This makes real requests for commentary, moderation, question classification and summary ordering. A passing local mock test does not prove that a live provider key works. There is no key included in the ZIP. Use a model/quota capable of sustaining at least 24 delivery requests per minute, plus Q&A and moderation.
 
 ## 3. Admin setup
 
@@ -68,6 +76,8 @@ All response bodies are JSON. Authentication returns a signed JWT; supply it as 
 | DELETE | /api/matches/demo/chat/:messageId | Auth: owner only → `{deleted:true,id}` (200), other user (403), missing (404) |
 | POST | /api/matches/demo/ask | `{question}` → `{answer,asOfSeq,grounded,aiEnabled}` |
 | GET | /api/matches/demo/summaries | Three stored highlights per recent completed innings |
+| GET | /api/push/key | Public VAPID key |
+| POST / DELETE | /api/push/subscribe | Authenticated Web Push subscription / removal |
 | POST | /api/matches/demo/simulate | Admin only; advances the match by one ball |
 
 Prediction locks: the server exposes `score.predictionTarget` with the presently eligible next over. Predictions for already started or completed overs fail with 409. One prediction per fan per over is enforced by the SQL UNIQUE constraint. Correct bucket = 10, adjacent = 3, other = 0. A partial over or unplayed over ended by an all-out innings is void. No real-money betting.
@@ -102,7 +112,7 @@ Node / Express server + ws hub
 
 ### How does reconnect replay work?
 
-Every ball is committed together with updated score and any completed-over scoring in a SQLite transaction, before sending it to clients. The browser keeps its latest contiguous sequence number and reconnects with `since=<lastSeq>`. The server queries every row with `seq > since` ordered ascending, sends that replay and adds the socket to the live subscribers synchronously on the single Node event loop. No simulator tick can run between replay and registration. The browser ignores duplicate sequence numbers and reconnects if it detects a gap. Slow clients over a 1 MB outbound buffer are disconnected so they can replay later. Heartbeats remove stale connections.
+Every ball is committed together with updated score and any completed-over scoring in a SQLite transaction, before sending it to clients. The browser keeps its latest contiguous sequence number and reconnects with `since=<lastSeq>`. The server queries every row with `seq > since` ordered ascending, sends that replay and adds the socket to the live subscribers synchronously on the single Node event loop. No simulator tick can run between replay and registration. The browser ignores duplicate sequence numbers and reconnects if it detects a gap. In two-instance mode both hubs also subscribe to Redis; each socket tracks its own cursor, drops duplicate events and backfills gaps from the shared SQLite log. A 200 ms catch-up poll protects the ball feed from dropped cross-instance pub/sub events. Slow clients over a 1 MB outbound buffer are disconnected so they can replay later. Heartbeats remove stale connections.
 
 ### How do we stop AI from inventing stats?
 
@@ -114,7 +124,7 @@ The server calculates the next available over from authoritative match state, no
 
 ### What breaks at 100,000 fans?
 
-The single process runs into socket memory, file-descriptor and network-egress limits first; replay spikes and synchronous SQLite queries then consume event-loop time. A production design would shard hubs across instances with a load balancer, use Postgres for durable shared records, Redis pub/sub or Streams for inter-hub broadcast and a single leader/worker for sequenced simulation. Use backpressure, batched/paginated historical reads, cached score snapshots, Redis-backed atomic rate limiting, signed auth, monitoring and a separate bounded AI queue. Pub/sub alone is not a replay store; always recover from the sequenced durable log. Scaling across two actual instances is not implemented in this version.
+The single process runs into socket memory, file-descriptor and network-egress limits first; replay spikes and synchronous SQLite queries then consume event-loop time. A production design would shard hubs across instances with a load balancer, use Postgres for durable shared records, Redis pub/sub or Streams for inter-hub broadcast and a single leader/worker for sequenced simulation. Use backpressure, batched/paginated historical reads, cached score snapshots, Redis-backed atomic rate limiting, signed auth, monitoring and a separate bounded AI queue. Pub/sub alone is not a replay store; always recover from the sequenced durable log. The optional two-instance setup demonstrates this pattern with Redis and a same-host shared SQLite volume. A multi-host production deployment would need a database such as Postgres rather than a SQLite file shared across separate hosts; the provided deployment also assumes one designated simulator, not automated leader election.
 
 ## 6. Automated tests
 
@@ -122,7 +132,7 @@ The single process runs into socket memory, file-descriptor and network-egress l
 npm test
 ```
 
-The tests check legal-ball scoring, extras, innings rollover, bucket boundaries, duplicate/late predictions, points, all API endpoints, roles, rate limits, moderation, owner-only message deletion, deletion broadcast to 50 clients, legacy database migration, unsupported Q&A, persistence across restart and 50 concurrent WebSocket clients with replay. AI response handling is tested using a mocked provider, not a real key.
+The tests check legal-ball scoring, extras, innings rollover, bucket boundaries, duplicate/late predictions, points, all API endpoints, roles, rate limits, moderation, owner-only message deletion, deletion broadcast to 50 clients, legacy database migration, unsupported Q&A, persistence across restart and 50 concurrent WebSocket clients with replay. The suite also checks free hits, grounded player-specific questions, shared-storage prediction and rate limits across two hubs, missed pub/sub events, push subscription validation and notification payloads using an injected push sender, and service worker offline navigation and notification handlers. AI responses and push deliveries are mocked in their respective tests; the optional actual Redis test is skipped by default unless configured.
 
 Run a separate load test against an actual running deployment:
 
@@ -133,7 +143,27 @@ npm run load-test -- http://localhost:3000 50 4
 
 This opens 50 sockets, checks every live delivery with a 1-second arrival-spread limit, and reconnects one socket after missed deliveries. It prints creation-to-receipt latency as well, which depends on server and client clock synchronization.
 
-## 7. Deployment
+## 7. Optional two-instance Redis demo
+
+Install Docker Desktop and run this from the project directory:
+
+```powershell
+docker compose up --build
+```
+
+The load-balanced site is available at http://localhost:8080, and the two hubs at http://localhost:3000 and http://localhost:3001. Redis publishes ball, commentary, leaderboard and chat events between hubs. Both hubs share a SQLite volume; only app1 runs the simulator. Authentication keys, predictions, chat and rate limits are shared.
+
+To run the real Redis integration test while Compose is running, open a separate terminal:
+
+```powershell
+$env:REDIS_TEST_URL = "redis://localhost:6379"
+npm run test:redis
+npm run load-test -- http://localhost:8080 50 4
+```
+
+The Docker/Redis service was not available in the development environment; the two-hub logic was verified through an injected pub/sub fixture. Run these commands to verify actual Redis transport before claiming G1. Stop the services with `docker compose down`. Do not use `-v` unless you want to erase the saved data.
+
+## 8. Deployment
 
 This is a long-running Node service, not a static frontend or a serverless-only function. Both the server and the built React client use the same origin; it accepts WebSocket upgrades at `/ws`. Deploy from a Git repository to a host supporting a long-running Node process, HTTPS/WSS, and persistent volumes. A Dockerfile and example Render blueprint are included.
 
@@ -145,16 +175,16 @@ This is a long-running Node service, not a static frontend or a serverless-only 
 
 The blueprint has not been deployed or validated against a live hosting account. Hosting is a remaining step.
 
-## 8. Bonus and known limitations
+## 9. Bonus and known limitations
 
-- Installable PWA manifest and service worker cache the shell and last-known scorecard on the device. Reconnect resumes the score from the current server. Offline behaviour is implemented but not exhaustively device-tested.
-- Wicket notifications are **local browser notifications** for a connected client, after the user opts in. True server-side Web Push when the app is closed is not implemented.
-- Three grounded innings highlights are saved; with AI configured, the LLM can order the highlights.
-- The match uses a simplified five-over alternating-innings simulator, not a full professional match engine (e.g., no chase target or official match result).
-- Single-node SQLite persistence is intentional for the first build. No two-instance Redis deployment.
-- Stable first-pass moderation and Q&A are available offline but the live LLM provider must be configured and tested to demonstrate M6/M5 fully. No public hosted URL is included.
+- Installable PWA manifest and service worker cache the shell and last-known scorecard on the device. After one successful online visit, disconnect the network and reload to view the cached score; reconnect to replay.
+- Real server-initiated Web Push for wickets: sign in, click the notification button and grant browser permission. The subscription and VAPID keys are persisted. Push can arrive when the site is closed, if the device/browser supports background push. Use HTTPS or localhost and configure a valid contact address in `VAPID_SUBJECT`. Delivery uses the browser's push service; external delivery and individual device behaviour have not been verified with a real subscription.
+- Voice Ask the match uses the browser's Speech Recognition support (for example, Chrome or Edge where available). Click the microphone, grant permission, review the transcribed question and submit it. Typing is always available. Speech recognition may require an internet connection.
+- Three grounded innings highlights are saved; the configured LLM selects their order. Verified highlights remain available when AI is offline.
+- The simulated T5 innings loop includes legal balls, extras, wickets and free hits, but omits full professional match rules such as a chase target and official final result.
+- Real provider access, a public always-on deployment, real Redis transport and external push delivery require separate verification. Local tests and mocked service checks do not establish remote-network performance.
 
-## 9. Project tree
+## 10. Project tree
 
 ```text
 krikbuzz-live/
@@ -164,11 +194,16 @@ krikbuzz-live/
     store.js           Durable SQLite operations
     cricket.js         Ball and prediction rules
     ai.js              Constrained provider adapter
+    answers.js         Grounded match statistics
+    bus.js             Optional Redis pub/sub
+    push.js            Server-side Web Push
   public/              Built frontend
   tests/               Unit and API contract tests
-  scripts/load-test.js 50-client load test
+  scripts/             50-client load test and live AI preflight
   package.json
   .env.example
   Dockerfile
+  compose.yaml
+  nginx.conf
   render.yaml
 ```
